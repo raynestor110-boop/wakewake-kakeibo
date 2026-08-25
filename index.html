@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>わけわけ家計簿</title>
+<style>
+:root{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;color:#171717;background:#f5f5f7}
+*{box-sizing:border-box}
+body{margin:0;background:#f5f5f7}
+.app{max-width:520px;margin:auto;padding:18px 16px 40px}
+h1{margin:5px 0 2px;font-size:28px}.subtitle{color:#777;margin-bottom:16px}
+.card{background:#fff;border-radius:20px;padding:18px;margin:12px 0;box-shadow:0 3px 16px rgba(0,0,0,.06)}
+input,select{width:100%;height:48px;border:1px solid #ddd;border-radius:13px;padding:0 14px;font-size:17px;background:#fff}
+button{height:46px;border:0;border-radius:13px;padding:0 16px;font-size:16px;font-weight:700;background:#171717;color:#fff;cursor:pointer}
+button.secondary{background:#ededf0;color:#222}
+button:active{transform:scale(.98)}
+.label{font-size:14px;color:#777}.income{font-size:32px;font-weight:800;margin-top:3px}
+.chartWrap{position:relative;width:260px;height:260px;margin:4px auto 10px}
+canvas{width:260px;height:260px}
+.center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none}
+.center span{font-size:14px;color:#777}.center strong{font-size:25px}
+.legend{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:13px}
+.legend div{display:flex;justify-content:space-between;gap:5px}.dot{width:10px;height:10px;border-radius:50%;display:inline-block;margin-right:5px}
+.sectionTitle{font-size:18px;font-weight:800;margin-bottom:10px}
+.category{padding:14px 0;border-bottom:1px solid #eee}.category:last-child{border-bottom:0}
+.row{display:flex;justify-content:space-between;gap:10px}.name{font-weight:800}.remain{font-weight:800}
+.mini{color:#777;font-size:13px}.bar{height:9px;background:#e9e9ed;border-radius:99px;overflow:hidden;margin-top:9px}.fill{height:100%;background:#222;border-radius:99px}
+.formgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.stack>*{margin-top:9px}
+.notice{font-size:14px;margin-top:9px;color:#444;min-height:20px}.danger{color:#a40019;font-weight:700}
+.history{font-size:14px}.historyItem{padding:9px 0;border-bottom:1px solid #eee;display:flex;justify-content:space-between}
+.smallbtn{height:40px;font-size:14px}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<div class="app">
+<h1>💰 わけわけ家計簿</h1>
+<div class="subtitle">月のお金を「枠」に分けて管理しよう</div>
+
+<div class="card">
+  <div class="label">今月の収入</div>
+  <div class="income" id="incomeText">¥0</div>
+  <div class="stack">
+    <input id="incomeInput" type="number" inputmode="numeric" min="1" placeholder="例：100000">
+    <button id="incomeBtn" type="button">収入を設定する</button>
+  </div>
+  <div class="notice" id="incomeNotice"></div>
+</div>
+
+<div class="card">
+  <div class="chartWrap">
+    <canvas id="pie" width="520" height="520"></canvas>
+    <div class="center"><span>残り</span><strong id="remainingText">¥0</strong></div>
+  </div>
+  <div class="legend" id="legend"></div>
+</div>
+
+<div class="card">
+  <div class="sectionTitle">📊 枠の残り</div>
+  <div id="categories"></div>
+</div>
+
+<div class="card">
+  <div class="sectionTitle">💸 支出を記録</div>
+  <div class="stack">
+    <select id="spendCategory"></select>
+    <input id="spendAmount" type="number" inputmode="numeric" min="1" placeholder="金額（円）">
+    <input id="spendMemo" type="text" placeholder="何に使った？（任意）">
+    <button id="spendBtn" type="button">この枠から使う</button>
+  </div>
+  <div class="notice" id="spendNotice"></div>
+</div>
+
+<div class="card">
+  <div class="sectionTitle">↔️ 枠から枠へ移動</div>
+  <div class="formgrid">
+    <select id="fromCategory"></select>
+    <select id="toCategory"></select>
+  </div>
+  <div class="stack">
+    <input id="moveAmount" type="number" inputmode="numeric" min="1" placeholder="移動する金額（円）">
+    <button id="moveBtn" type="button">移動する</button>
+  </div>
+  <div class="notice" id="moveNotice"></div>
+</div>
+
+<div class="card">
+  <div class="sectionTitle">🧾 最近の履歴</div>
+  <div id="history" class="history"></div>
+</div>
+
+<button id="resetBtn" class="secondary smallbtn" type="button">データをリセット</button>
+</div>
+
+<script>
+(function(){
+"use strict";
+
+const KEY="wakewake_v2";
+const colors=["#777","#aaa","#555","#999","#333","#bbb","#666"];
+const defaultData={
+  income:100000,
+  categories:[
+    {name:"食費",budget:20000,spent:0},
+    {name:"自由",budget:20000,spent:0},
+    {name:"交通",budget:10000,spent:0},
+    {name:"貯金",budget:40000,spent:0},
+    {name:"その他",budget:10000,spent:0}
+  ],
+  history:[]
+};
+
+let data=load();
+
+function load(){
+  try{
+    const saved=localStorage.getItem(KEY);
+    return saved?JSON.parse(saved):structuredClone(defaultData);
+  }catch(e){return structuredClone(defaultData)}
+}
+function save(){localStorage.setItem(KEY,JSON.stringify(data))}
+function yen(n){return "¥"+Math.round(n).toLocaleString("ja-JP")}
+function totalBudget(){return data.categories.reduce((a,c)=>a+c.budget,0)}
+function totalSpent(){return data.categories.reduce((a,c)=>a+c.spent,0)}
+function remaining(){return Math.max(0,data.income-totalSpent())}
+
+function drawPie(){
+  const canvas=document.getElementById("pie"),ctx=canvas.getContext("2d");
+  const size=260,dpr=window.devicePixelRatio||1;
+  canvas.width=size*dpr;canvas.height=size*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,size,size);
+  const cx=130,cy=130,r=116,total=Math.max(totalBudget(),1);
+  let a=-Math.PI/2;
+  data.categories.forEach((c,i)=>{
+    const slice=(c.budget/total)*Math.PI*2;
+    ctx.beginPath();ctx.moveTo(cx,cy);ctx.arc(cx,cy,r,a,a+slice);ctx.closePath();
+    ctx.fillStyle=colors[i%colors.length];ctx.fill();
+    ctx.strokeStyle="#fff";ctx.lineWidth=3;ctx.stroke();a+=slice;
+  });
+}
+
+function fillSelect(id){
+  const el=document.getElementById(id);el.innerHTML="";
+  data.categories.forEach((c,i)=>{
+    const opt=document.createElement("option");
+    opt.value=i;opt.textContent=c.name+"（残り "+yen(c.budget-c.spent)+"）";
+    el.appendChild(opt);
+  });
+}
+
+function render(){
+  document.getElementById("incomeText").textContent=yen(data.income);
+  document.getElementById("remainingText").textContent=yen(remaining());
+  drawPie();
+
+  const legend=document.getElementById("legend");legend.innerHTML="";
+  data.categories.forEach((c,i)=>{
+    const d=document.createElement("div");
+    d.innerHTML='<span><i class="dot" style="background:'+colors[i%colors.length]+'"></i>'+escapeHtml(c.name)+'</span><b>'+Math.round(c.budget/Math.max(totalBudget(),1)*100)+'%</b>';
+    legend.appendChild(d);
+  });
+
+  const box=document.getElementById("categories");box.innerHTML="";
+  data.categories.forEach(c=>{
+    const left=Math.max(0,c.budget-c.spent);
+    const pct=c.budget?Math.min(100,c.spent/c.budget*100):0;
+    const d=document.createElement("div");d.className="category";
+    d.innerHTML='<div class="row"><span class="name">'+escapeHtml(c.name)+'</span><span class="remain">'+yen(left)+'</span></div>'+
+      '<div class="mini">予算 '+yen(c.budget)+' / 使用 '+yen(c.spent)+'</div>'+
+      '<div class="bar"><div class="fill" style="width:'+pct+'%"></div></div>'+
+      (left===0?'<div class="mini danger">この枠は使い切りました</div>':"");
+    box.appendChild(d);
+  });
+
+  fillSelect("spendCategory");fillSelect("fromCategory");fillSelect("toCategory");
+
+  const h=document.getElementById("history");h.innerHTML="";
+  if(!data.history.length){h.innerHTML='<div class="mini">まだ履歴はありません</div>'}
+  else data.history.slice(-8).reverse().forEach(x=>{
+    const d=document.createElement("div");d.className="historyItem";
+    d.innerHTML="<span>"+escapeHtml(x.text)+"</span><b>"+(x.amount>0?yen(x.amount):"")+"</b>";
+    h.appendChild(d);
+  });
+}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[m]))}
+
+function setIncome(){
+  const input=document.getElementById("incomeInput"),n=parseInt(input.value,10),msg=document.getElementById("incomeNotice");
+  if(!Number.isFinite(n)||n<=0){msg.textContent="1円以上の金額を入力してね。";msg.className="notice danger";return}
+  data.income=n;
+  const oldTotal=totalBudget();
+  const other=data.categories.find(c=>c.name==="その他")||data.categories[data.categories.length-1];
+  other.budget=Math.max(0,other.budget+(n-oldTotal));
+  if(totalBudget()!==n){
+    msg.textContent="予算の合計を収入に合わせられませんでした。";
+    msg.className="notice danger";return
+  }
+  data.history.push({text:"月収を設定",amount:n});
+  save();render();input.value="";msg.textContent="設定しました！ "+yen(n);msg.className="notice";
+}
+
+function spend(){
+  const i=parseInt(document.getElementById("spendCategory").value,10);
+  const n=parseInt(document.getElementById("spendAmount").value,10);
+  const memo=document.getElementById("spendMemo").value.trim();
+  const msg=document.getElementById("spendNotice"),c=data.categories[i];
+  if(!Number.isFinite(n)||n<=0){msg.textContent="金額を入力してね。";msg.className="notice danger";return}
+  const left=c.budget-c.spent;
+  if(n>left){msg.textContent=c.name+"の残りは "+yen(left)+"。他の枠から移動してね。";msg.className="notice danger";return}
+  c.spent+=n;data.history.push({text:c.name+(memo?"："+memo:"")+"を使用",amount:n});
+  save();render();document.getElementById("spendAmount").value="";document.getElementById("spendMemo").value="";
+  msg.textContent=yen(n)+"を記録したよ！";msg.className="notice";
+}
+
+function moveMoney(){
+  const f=parseInt(document.getElementById("fromCategory").value,10),t=parseInt(document.getElementById("toCategory").value,10);
+  const n=parseInt(document.getElementById("moveAmount").value,10),msg=document.getElementById("moveNotice");
+  if(f===t){msg.textContent="別の枠を選んでね。";msg.className="notice danger";return}
+  const from=data.categories[f],to=data.categories[t];
+  if(!Number.isFinite(n)||n<=0){msg.textContent="金額を入力してね。";msg.className="notice danger";return}
+  const left=from.budget-from.spent;
+  if(n>left){msg.textContent=from.name+"の移動できる残りは "+yen(left)+"。";msg.className="notice danger";return}
+  from.budget-=n;to.budget+=n;
+  data.history.push({text:from.name+" → "+to.name,amount:n});
+  save();render();document.getElementById("moveAmount").value="";
+  msg.textContent=yen(n)+"を移動したよ！";msg.className="notice";
+}
+
+document.getElementById("incomeBtn").addEventListener("click",setIncome);
+document.getElementById("spendBtn").addEventListener("click",spend);
+document.getElementById("moveBtn").addEventListener("click",moveMoney);
+document.getElementById("resetBtn").addEventListener("click",function(){
+  if(confirm("すべてのデータをリセットする？")){localStorage.removeItem(KEY);location.reload()}
+});
+render();
+})();
+</script>
+</body>
+</html>
